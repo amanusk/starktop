@@ -431,6 +431,16 @@ const KNOWN_TOKENS: &[(&str, &str, u8)] = &[
         "ZEC",
         8,
     ),
+    (
+        "0x0752c64c8430f1a81a8f87e6252a8853cb9428352d585d90b4151cfe3702dcfe",
+        "SOL",
+        9,
+    ),
+    (
+        "0x06c54f811a04d93b6bc3bd55b5fc33fb5ddd5dcd9e47e3e461438089485fb4a8",
+        "HYPE",
+        18,
+    ),
 ];
 
 /// Fetch token balances for all known tokens for an address.
