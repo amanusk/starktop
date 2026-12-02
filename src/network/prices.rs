@@ -31,6 +31,20 @@ const TRACKED_TOKEN_HEX: &[&str] = &[
     "0x04daa17763b286d1e59b97c283c0b8c949994c361e426a28f743c67bdfe9a32f", // tBTC
     "0x0787150e306e6eae6e3f79dea881770e8bbff2c1b8eb490f969669ee945b3135", // strkBTC
     "0x05ce53b9b68fb8e9ecab9283a96d97948914733fd6ed8d9a53a276a419497841", // ZEC
+    "0x0752c64c8430f1a81a8f87e6252a8853cb9428352d585d90b4151cfe3702dcfe", // SOL
+    "0x06c54f811a04d93b6bc3bd55b5fc33fb5ddd5dcd9e47e3e461438089485fb4a8", // HYPE
+];
+
+// DefiLlama doesn't index these bridged tokens by Starknet address; price them off the native asset.
+const LLAMA_COIN_OVERRIDES: &[(&str, &str)] = &[
+    (
+        "0x0752c64c8430f1a81a8f87e6252a8853cb9428352d585d90b4151cfe3702dcfe",
+        "coingecko:solana",
+    ),
+    (
+        "0x06c54f811a04d93b6bc3bd55b5fc33fb5ddd5dcd9e47e3e461438089485fb4a8",
+        "coingecko:hyperliquid",
+    ),
 ];
 
 /// The set of tokens we surface USD prices for. Mirrors the tokens fetched
@@ -119,13 +133,7 @@ impl PriceClient {
             return false;
         }
 
-        let url = format!(
-            "{}/prices/current/{}",
-            DEFI_LLAMA_BASE,
-            join_tokens(&to_fetch)
-        );
-
-        match self.fetch(&url).await {
+        match self.fetch("prices/current", &to_fetch).await {
             Ok(prices) => {
                 if prices.is_empty() {
                     debug!(
@@ -171,13 +179,8 @@ impl PriceClient {
         let futs = wanted.into_iter().filter_map(|(date, tokens)| {
             let day_ts = date_to_unix(&date)?;
             let token_list: Vec<Felt> = tokens.into_iter().collect();
-            let url = format!(
-                "{}/prices/historical/{}/{}",
-                DEFI_LLAMA_BASE,
-                day_ts,
-                join_tokens(&token_list)
-            );
-            Some(async move { (date, self.fetch(&url).await) })
+            let path = format!("prices/historical/{day_ts}");
+            Some(async move { (date, self.fetch(&path, &token_list).await) })
         });
         let results = futures::future::join_all(futs).await;
 
@@ -242,11 +245,18 @@ impl PriceClient {
         );
     }
 
-    async fn fetch(&self, url: &str) -> Result<Vec<(String, f64)>, String> {
+    /// Returns `(token_key, price)` pairs, mapping DefiLlama coin ids back to token addresses.
+    async fn fetch(&self, path: &str, tokens: &[Felt]) -> Result<Vec<(String, f64)>, String> {
+        let ids: HashMap<String, String> = tokens
+            .iter()
+            .map(|t| (llama_coin_id(t), token_key(t)))
+            .collect();
+        let coins: Vec<&str> = ids.keys().map(String::as_str).collect();
+        let url = format!("{DEFI_LLAMA_BASE}/{path}/{}", coins.join(","));
         debug!(url = %url, "DefiLlama price request");
         let resp = self
             .client
-            .get(url)
+            .get(&url)
             .send()
             .await
             .map_err(|e| format!("request failed: {e}"))?;
@@ -261,10 +271,7 @@ impl PriceClient {
         Ok(body
             .coins
             .into_iter()
-            .filter_map(|(k, v)| {
-                let addr = k.strip_prefix("starknet:")?.to_string();
-                Some((addr, v.price))
-            })
+            .filter_map(|(k, v)| Some((ids.get(&k)?.clone(), v.price)))
             .collect())
     }
 }
@@ -274,12 +281,12 @@ fn token_key(token: &Felt) -> String {
     format!("{:#x}", token)
 }
 
-fn join_tokens(tokens: &[Felt]) -> String {
-    tokens
+fn llama_coin_id(token: &Felt) -> String {
+    LLAMA_COIN_OVERRIDES
         .iter()
-        .map(|t| format!("starknet:{}", token_key(t)))
-        .collect::<Vec<_>>()
-        .join(",")
+        .find(|(addr, _)| Felt::from_hex(addr).ok().as_ref() == Some(token))
+        .map(|(_, id)| (*id).to_string())
+        .unwrap_or_else(|| format!("starknet:{}", token_key(token)))
 }
 
 fn date_key_for_timestamp(ts: u64) -> Option<String> {
@@ -356,5 +363,37 @@ mod tests {
                 .unwrap()
         ));
         assert!(!is_tracked(&Felt::from_hex("0x1").unwrap()));
+    }
+
+    const SOL: &str = "0x0752c64c8430f1a81a8f87e6252a8853cb9428352d585d90b4151cfe3702dcfe";
+    const HYPE: &str = "0x06c54f811a04d93b6bc3bd55b5fc33fb5ddd5dcd9e47e3e461438089485fb4a8";
+    const ETH: &str = "0x049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7";
+
+    #[test]
+    fn llama_coin_id_uses_overrides() {
+        let id = |h| llama_coin_id(&Felt::from_hex(h).unwrap());
+        assert_eq!(id(SOL), "coingecko:solana");
+        assert_eq!(id(HYPE), "coingecko:hyperliquid");
+        assert_eq!(
+            id(ETH),
+            "starknet:0x49d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "hits DefiLlama"]
+    async fn fetches_override_and_starknet_prices() {
+        let dir = tempfile::tempdir().unwrap();
+        let pc = PriceClient::new(&dir.path().join("c.db")).unwrap();
+        let tokens: Vec<Felt> = [SOL, HYPE, ETH]
+            .iter()
+            .map(|h| Felt::from_hex(h).unwrap())
+            .collect();
+        assert!(pc.ensure_today(&tokens).await);
+        assert!(pc.ensure_historic(&[(tokens[0], 1_767_225_600)]).await);
+        for t in &tokens {
+            assert!(pc.get_today_price(t).is_some_and(|p| p > 0.0), "{t:#x}");
+        }
+        assert!(pc.get_historic_price(&tokens[0], 1_767_225_600).is_some());
     }
 }

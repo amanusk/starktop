@@ -84,6 +84,8 @@ const BUNDLED_KNOWN_ADDRESSES: &str = r#"
 "0x036834a40984312f7f7de8d31e3f6305b325389eaeea5b1c0664b2fb936461a4" = { name = "LBTC", type = "ERC20", verified = true, source = "bundled", decimals = 8 }
 "0x0787150e306e6eae6e3f79dea881770e8bbff2c1b8eb490f969669ee945b3135" = { name = "strkBTC", type = "ERC20", verified = true, source = "bundled", decimals = 8 }
 "0x05ce53b9b68fb8e9ecab9283a96d97948914733fd6ed8d9a53a276a419497841" = { name = "ZEC", type = "ERC20", verified = true, source = "bundled", decimals = 8 }
+"0x0752c64c8430f1a81a8f87e6252a8853cb9428352d585d90b4151cfe3702dcfe" = { name = "SOL", type = "ERC20", verified = true, source = "bundled", decimals = 9 }
+"0x06c54f811a04d93b6bc3bd55b5fc33fb5ddd5dcd9e47e3e461438089485fb4a8" = { name = "HYPE", type = "ERC20", verified = true, source = "bundled", decimals = 18 }
 
 # DEXes
 "0x00000005dd3d2f4429af886cd1a3b08289dbcea99a294197e9eb43b0e0325b4b" = { name = "Ekubo Core", type = "DEX", verified = true, source = "bundled" }
